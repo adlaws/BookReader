@@ -4,15 +4,15 @@ A self-contained cross-platform (**Windows**, **macOS**, **Linux**, & **Android*
 
 No Python runtime, account, or cloud TTS API is required — models and voices download locally into a portable `BookReader_Data/` folder right next to `BookReader.exe` (Windows), `BookReader.app` (macOS), or the executable in a portable Linux layout, in `~/.config/Bookreader/BookReader_Data/` for installed Linux packages (`.deb`/`.rpm`) and the AppImage, or privately inside Android app storage.
 
-**[Download Windows (`BookReader.exe`)](https://github.com/revisionhiep-create/BookReader/releases/latest/download/BookReader.exe)** · **[Download macOS Apple Silicon (`.dmg`)](https://github.com/revisionhiep-create/BookReader/releases/latest/download/BookReader-macos-arm64-portable.dmg)** · **[Download macOS Intel (`.dmg`)](https://github.com/revisionhiep-create/BookReader/releases/latest/download/BookReader-macos-x64-portable.dmg)** · **[Download Linux AppImage (`.AppImage`)](https://github.com/revisionhiep-create/BookReader/releases/latest/download/BookReader-linux-x86_64.AppImage)** · **[Download Android (`.apk`)](https://github.com/revisionhiep-create/BookReader/releases/latest/download/BookReader-android-arm64.apk)** · [View Releases](https://github.com/revisionhiep-create/BookReader/releases/latest) · **[Watch Demo](https://www.youtube.com/watch?v=yoXMPoaXPiQ)**
+**[Download Windows (`BookReader.exe`)](https://github.com/revisionhiep-create/BookReader/releases/latest/download/BookReader.exe)** · **[Download macOS Apple Silicon (`.dmg`)](https://github.com/revisionhiep-create/BookReader/releases/latest/download/BookReader-macos-arm64-portable.dmg)** · **[Download macOS Intel (`.dmg`)](https://github.com/revisionhiep-create/BookReader/releases/latest/download/BookReader-macos-x64-portable.dmg)** · **[Download Linux AppImage (`.AppImage`)](https://github.com/revisionhiep-create/BookReader/releases/latest/download/BookReader-linux-x86_64.AppImage)** · **[Download Android (`.apk`)](https://github.com/revisionhiep-create/BookReader/releases/latest/download/BookReader-android-arm64.apk)** · [View Releases](https://github.com/revisionhiep-create/BookReader/releases/latest) · **[Watch Demo](https://www.youtube.com/watch?v=ctOemeSef_c)**
 
 ---
 
 ## Demo Video
 
-[![BookReader Demo Video](docs/demo-thumbnail-v2.png)](https://www.youtube.com/watch?v=yoXMPoaXPiQ)
+[![BookReader Demo Video](docs/demo-thumbnail-v2.png)](https://www.youtube.com/watch?v=ctOemeSef_c)
 
-Watch the demo on YouTube: **https://www.youtube.com/watch?v=yoXMPoaXPiQ**
+Watch the demo on YouTube: **https://www.youtube.com/watch?v=ctOemeSef_c**
 
 ---
 
