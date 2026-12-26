@@ -1,0 +1,178 @@
+{
+  "devcontainer-setup": {
+    "sha": "e501253abae51cb43b6f264d86aefe177beecf9f",
+    "installedAt": "2026-12-26T09:52:08.733Z",
+    "sourceRepo": {
+      "owner": "adlaws",
+      "repo": "ai-skills-collection",
+      "branch": "master",
+      "filePath": "skills/workflow/devcontainer-setup"
+    },
+    "contentHash": "6a0036567165f3af77848dc82154a4fc6be0b6cc8c6b6ceaf8eb32b81b0b81c8"
+  },
+  "beast-mode": {
+    "sha": "46d125c5a182d81b186e9b41f2342268b0f241c8",
+    "installedAt": "2026-12-26T10:26:07.326Z",
+    "sourceRepo": {
+      "owner": "adlaws",
+      "repo": "ai-skills-collection",
+      "branch": "master",
+      "filePath": "skills/workflow/beast-mode"
+    },
+    "contentHash": "fae19b99f6887d2c8046815ed1833f2a36ab2ff4a5e358e780c335d145020ec8"
+  },
+  "diagnose": {
+    "sha": "43d464d0e9d1049b9d525975c0f7367ab7e01a5f",
+    "installedAt": "2026-12-26T10:26:11.810Z",
+    "sourceRepo": {
+      "owner": "adlaws",
+      "repo": "ai-skills-collection",
+      "branch": "master",
+      "filePath": "skills/workflow/diagnose"
+    },
+    "contentHash": "15939a26f86edec2d4862042b8564e5a062cb81d04e047a0cea6305c8830b5f5"
+  },
+  "gauntlet-loop": {
+    "sha": "4359f8d0df273fdefff12662db3aa1b88d0919f8",
+    "installedAt": "2026-12-26T10:26:14.579Z",
+    "sourceRepo": {
+      "owner": "adlaws",
+      "repo": "ai-skills-collection",
+      "branch": "master",
+      "filePath": "skills/workflow/gauntlet-loop"
+    },
+    "contentHash": "db26e8d6605492cb4d0f770752cf27287d9f15cea4dec1dccdd8f88d4a82e19f"
+  },
+  "project-planner": {
+    "sha": "db070bbe93ceaab521dd3252316320759dc3b8ce",
+    "installedAt": "2026-12-26T10:26:18.277Z",
+    "sourceRepo": {
+      "owner": "adlaws",
+      "repo": "ai-skills-collection",
+      "branch": "master",
+      "filePath": "skills/workflow/project-planner"
+    },
+    "contentHash": "24e27d703512e201a3b511ef60c34017c9bc52ba3c3302697073ee73aa7e158e"
+  },
+  "ticket-a-z": {
+    "sha": "3b98f5764f50095168894c1abc3180edc309fd76",
+    "installedAt": "2026-12-26T10:26:25.508Z",
+    "sourceRepo": {
+      "owner": "adlaws",
+      "repo": "ai-skills-collection",
+      "branch": "master",
+      "filePath": "skills/workflow/ticket-a-z"
+    },
+    "contentHash": "ec0b50844607985138c570716f9f3d9c969237b3bdf840a019018203d9bd5d44"
+  },
+  "ticket-maker": {
+    "sha": "cfef3479c766cd29303e347d0e9ae758e1f9eb9f",
+    "installedAt": "2026-12-26T10:26:26.528Z",
+    "sourceRepo": {
+      "owner": "adlaws",
+      "repo": "ai-skills-collection",
+      "branch": "master",
+      "filePath": "skills/workflow/ticket-maker"
+    },
+    "contentHash": "9ff6c791e08a1886009f517c2abe2cbc5a4c156b160c132ad208ae4106f7cc39"
+  },
+  "ticket-planner": {
+    "sha": "f732b74c425318ee348e8f35d799397c75971a44",
+    "installedAt": "2026-12-26T10:26:27.562Z",
+    "sourceRepo": {
+      "owner": "adlaws",
+      "repo": "ai-skills-collection",
+      "branch": "master",
+      "filePath": "skills/workflow/ticket-planner"
+    },
+    "contentHash": "a735ebf6f6611458a245174da28cc821a14ea0a1b1081f160f92d0566ffdd15c"
+  },
+  "ticket-reviewer": {
+    "sha": "9f212e765357df02bb0442c51d1d2bc0c0a42b0f",
+    "installedAt": "2026-12-26T10:26:28.569Z",
+    "sourceRepo": {
+      "owner": "adlaws",
+      "repo": "ai-skills-collection",
+      "branch": "master",
+      "filePath": "skills/workflow/ticket-reviewer"
+    },
+    "contentHash": "9bc59fd12b6aff4db020b3dfddd1d3335bed2d891c728c1d2fd4549a8661a25d"
+  },
+  "ticket-worker": {
+    "sha": "bc1746c3cb5eb0f67ec6e22bb6687ce879308029",
+    "installedAt": "2026-12-26T10:26:29.645Z",
+    "sourceRepo": {
+      "owner": "adlaws",
+      "repo": "ai-skills-collection",
+      "branch": "master",
+      "filePath": "skills/workflow/ticket-worker"
+    },
+    "contentHash": "a6cdd8edd7799f85e455235900ef8375b00f5cda0d16a3ea5f315b17bf085045"
+  },
+  "ticket-yes-no": {
+    "sha": "23ad0a6acbe26b5814536aecc2a5c24a81201b7c",
+    "installedAt": "2026-12-26T10:26:30.651Z",
+    "sourceRepo": {
+      "owner": "adlaws",
+      "repo": "ai-skills-collection",
+      "branch": "master",
+      "filePath": "skills/workflow/ticket-yes-no"
+    },
+    "contentHash": "85426d6338d5af360697a3ec318cb774a7aa7bbb19be968fbe73ca06e256106b"
+  },
+  "aggressive-review-and-fix": {
+    "sha": "5834003355a17123175f3335606b5e9f3b12733e",
+    "installedAt": "2026-12-26T10:26:46.512Z",
+    "sourceRepo": {
+      "owner": "adlaws",
+      "repo": "ai-skills-collection",
+      "branch": "master",
+      "filePath": "skills/qa/aggressive-review-and-fix"
+    },
+    "contentHash": "580420e76b5fa461709c7fea4342517086d19a73323bf19e3582900c6a231473"
+  },
+  "code-optimisation": {
+    "sha": "4e9d2fde26fdae269dd69635c5fd49a7137caabc",
+    "installedAt": "2026-12-26T10:27:21.775Z",
+    "sourceRepo": {
+      "owner": "adlaws",
+      "repo": "ai-skills-collection",
+      "branch": "master",
+      "filePath": "skills/workflow/code-optimisation"
+    },
+    "contentHash": "a96d1e272e7766b0fbce9a4567a97b390952b3d3fee166005c526dae09ef6992"
+  },
+  "ralph-loop": {
+    "sha": "571d78ef6b1d5d325a9bccc7d5210e88851744c1",
+    "installedAt": "2026-12-26T10:27:31.170Z",
+    "sourceRepo": {
+      "owner": "adlaws",
+      "repo": "ai-skills-collection",
+      "branch": "master",
+      "filePath": "skills/workflow/ralph-loop"
+    },
+    "contentHash": "d9cd2100144ac76477df75f949c279a3a29eacaac802a478d46ffaa2c39b679c"
+  },
+  "plan-a-z": {
+    "sha": "4709f214ba016bf95283c125c452071f6d3f2901",
+    "installedAt": "2026-12-26T10:27:34.903Z",
+    "sourceRepo": {
+      "owner": "adlaws",
+      "repo": "ai-skills-collection",
+      "branch": "master",
+      "filePath": "skills/workflow/plan-a-z"
+    },
+    "contentHash": "8cfb347ae551aed48d0040c3e8366f83661d3de41aa109c0ba4f68fde7188857"
+  },
+  "handoff": {
+    "sha": "1d97804f6f49f8024ad27c3d908a0eac8019606a",
+    "installedAt": "2026-12-26T10:50:06.342Z",
+    "sourceRepo": {
+      "owner": "adlaws",
+      "repo": "ai-skills-collection",
+      "branch": "master",
+      "filePath": "skills/workflow/handoff"
+    },
+    "contentHash": "c7d06c198f85c2a3ebbe1f086eff9be109149ca9e6a0cf5fd8363b699ed6805f"
+  }
+}

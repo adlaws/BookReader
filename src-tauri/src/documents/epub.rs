@@ -549,7 +549,8 @@ fn is_epub_block_tag(tag: &str) -> bool {
     )
 }
 
-fn emit_epub_text_block(
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn emit_epub_text_block(
     tag: &str,
     raw_text: &str,
     is_heading: bool,
@@ -1272,7 +1273,7 @@ fn is_valid_numeric_entity(entity: &str) -> bool {
     }
 }
 
-fn decode_html_entity(name: &str) -> Option<&'static str> {
+pub(crate) fn decode_html_entity(name: &str) -> Option<&'static str> {
     match name {
         "nbsp" | "thinsp" | "ensp" | "emsp" => Some(" "),
         "shy" => Some(""),

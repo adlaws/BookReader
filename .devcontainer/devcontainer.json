@@ -1,0 +1,37 @@
+{
+  "name": "BookReader",
+  "build": {
+    "dockerfile": "Dockerfile"
+  },
+  "runArgs": [
+    "--gpus=all"
+  ],
+  "containerEnv": {
+    "NVIDIA_VISIBLE_DEVICES": "all",
+    "NVIDIA_DRIVER_CAPABILITIES": "compute,utility"
+  },
+  "features": {
+    "ghcr.io/devcontainers/features/node:1": {
+      "version": "22"
+    },
+    "ghcr.io/devcontainers/features/rust:1": {
+      "version": "stable"
+    }
+  },
+  "remoteUser": "vscode",
+  "shutdownAction": "none",
+  "workspaceMount": "source=${localEnv:HOME}/workspace,target=/home/vscode/workspace,type=bind",
+  "workspaceFolder": "/home/vscode/workspace/${localWorkspaceFolderBasename}",
+  "postCreateCommand": "npm ci && cargo fetch --locked --manifest-path src-tauri/Cargo.toml",
+  "forwardPorts": [
+    1420
+  ],
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "rust-lang.rust-analyzer",
+        "tauri-apps.tauri-vscode"
+      ]
+    }
+  }
+}

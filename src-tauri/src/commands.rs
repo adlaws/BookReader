@@ -895,7 +895,7 @@ fn resolve_book_cover_path(storage: &Storage, book: &BookMeta) -> Option<PathBuf
     {
         return Some(p);
     }
-    if book.format == BookFormat::Epub {
+    if matches!(book.format, BookFormat::Epub | BookFormat::Mobi) {
         let mut updated = book.clone();
         if let Some(path) = extract_and_cache_book_cover(&mut updated, storage.paths()) {
             let _ = storage.set_book_cover_filename(&book.id, updated.cover_filename);
@@ -966,7 +966,8 @@ pub async fn ensure_epub_covers(
             let Some(mut book) = storage.get_book(&book_id) else {
                 continue;
             };
-            if book.format != BookFormat::Epub {
+            // Only formats with embedded covers (EPUB, MOBI) can be backfilled.
+            if !matches!(book.format, BookFormat::Epub | BookFormat::Mobi) {
                 continue;
             }
             if let Some(ref existing) = book.cover_filename

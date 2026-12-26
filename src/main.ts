@@ -568,7 +568,7 @@ function renderEmptyWelcome(): void {
       <div style="opacity:0.75;">${Icons.brandLogo(48)}</div>
       <h2 style="margin:0;font-size:20px;color:var(--text-primary);">${escapeHtml(tr("app_title"))}</h2>
       <p style="margin:0;font-size:13.5px;line-height:1.55;">
-        ${escapeHtml(tr("empty_welcome_desc", { formats: "PDF / EPUB / DOCX / TXT", model: modelLabel }))}
+        ${escapeHtml(tr("empty_welcome_desc", { formats: "PDF / EPUB / MOBI / DOCX / TXT", model: modelLabel }))}
       </p>
       <div style="display:flex;gap:10px;margin-top:6px;">
         <button class="btn-primary" id="btn-empty-import">${Icons.plus()}<span>${escapeHtml(tr("empty_import_book"))}</span></button>

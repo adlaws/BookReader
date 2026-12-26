@@ -207,7 +207,7 @@ impl PocketEngine {
         .map_err(|e| format!("Pocket TTS chunk fitting failed: {e}"))?;
 
         let mut pcm = Vec::new();
-        let mut rng = NormalRng::new(POCKET_TEMPERATURE, POCKET_SEED)
+        let mut rng = NormalRng::new(POCKET_TEMPERATURE, pocket_seed_for_text(&prepared))
             .map_err(|e| format!("Failed initializing Pocket RNG: {e}"))?;
 
         for chunk in chunks {
@@ -292,6 +292,18 @@ impl PocketEngine {
 
         Ok(pcm)
     }
+}
+
+/// Derives a per-text sampling seed so every sentence doesn't start from identical noise
+/// (which gives sentence openings a samey cadence) while staying reproducible across runs.
+/// FNV-1a is used instead of `DefaultHasher`, whose output is not stable across Rust releases.
+fn pocket_seed_for_text(text: &str) -> u64 {
+    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
+    for byte in text.bytes() {
+        hash ^= u64::from(byte);
+        hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    POCKET_SEED ^ hash
 }
 
 /// Official `TTSConfig` matching `kyutai/pocket-tts-without-voice-cloning` checkpoints.

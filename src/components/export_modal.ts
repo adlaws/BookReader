@@ -2,7 +2,7 @@ import { tr } from "../i18n";
 import { invoke, saveDialog } from "../tauri_bridge";
 import { Icons } from "../icons";
 import { formatDuration, isAndroidPlatform, state } from "../state";
-import type { ExportFormat, ExportScope } from "../types";
+import type { ExportChapter, ExportFormat, ExportScope, TocEntry } from "../types";
 import { escapeAttr, escapeHtml } from "./sidebar";
 
 export interface ExportModalHandlers {
@@ -60,6 +60,20 @@ export function sanitizeExportFilename(title: string): string {
   return clean;
 }
 
+/** TOC entries that point at a real sentence, in the shape the exporter expects. */
+export function exportChaptersFromToc(toc: TocEntry[], totalSentences: number): ExportChapter[] {
+  return toc
+    .filter((entry) => Number.isInteger(entry.sentence_idx) && entry.sentence_idx >= 0 && entry.sentence_idx < totalSentences)
+    .map((entry) => ({ title: entry.title, sentence_idx: entry.sentence_idx, level: entry.level }));
+}
+
+/** Number of files a whole-book chapter split produces (front matter before the first entry gets its own file). */
+export function countChapterFiles(chapters: ExportChapter[]): number {
+  if (chapters.length === 0) return 0;
+  const starts = new Set(chapters.map((c) => c.sentence_idx));
+  return starts.size + (starts.has(0) ? 0 : 1);
+}
+
 function translateExportStatus(status: string): string {
   switch (status) {
     case "preparing":
@@ -85,6 +99,13 @@ export function renderExportModal(container: HTMLElement, handlers: ExportModalH
   if (totalSents > 0) {
     draftStart = Math.max(1, Math.min(totalSents, Number.isFinite(draftStart) ? draftStart : 1));
     draftEnd = Math.max(draftStart, Math.min(totalSents, Number.isFinite(draftEnd) ? draftEnd : totalSents));
+  }
+
+  const chapters = exportChaptersFromToc(state.toc, totalSents);
+  const chapterFiles = countChapterFiles(chapters);
+  const canSplitChapters = chapterFiles > 0 && !isAndroidPlatform();
+  if (draftScope === "chapters" && !canSplitChapters) {
+    draftScope = "entire_book";
   }
 
   const prog = state.exportProgress;
@@ -120,9 +141,19 @@ export function renderExportModal(container: HTMLElement, handlers: ExportModalH
                   <span>${escapeHtml(tr("export_scope_label"))}</span>
                   <select id="exp-scope" ${isActive ? "disabled" : ""}>
                     <option value="entire_book" ${draftScope === "entire_book" ? "selected" : ""}>${escapeHtml(tr("export_scope_entire", { total: totalSents }))}</option>
+                    ${
+                      canSplitChapters
+                        ? `<option value="chapters" ${draftScope === "chapters" ? "selected" : ""}>${escapeHtml(tr("export_scope_chapters", { count: chapterFiles }))}</option>`
+                        : ""
+                    }
                     <option value="range" ${draftScope === "range" ? "selected" : ""}>${escapeHtml(tr("export_scope_range"))}</option>
                   </select>
                 </div>
+                ${
+                  draftScope === "chapters"
+                    ? `<div class="setting-row" style="font-size:12px;color:var(--text-secondary);">${escapeHtml(tr("export_chapters_hint", { name: sanitizeExportFilename(book.title) }))}</div>`
+                    : ""
+                }
                 ${
                   draftScope === "range"
                     ? `
@@ -254,6 +285,7 @@ export function renderExportModal(container: HTMLElement, handlers: ExportModalH
           speed: state.settings.speed,
           output_path: outputPath,
           sentences: state.sentences,
+          chapters,
         },
       });
     } catch (err) {

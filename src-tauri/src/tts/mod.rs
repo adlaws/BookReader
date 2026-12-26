@@ -3,20 +3,22 @@
 
 pub mod alignment;
 pub mod audio;
+pub mod context_merge;
 pub mod engine;
 pub mod pauses;
 pub mod pocket_engine;
 pub mod qwen_engine;
 pub mod wsola;
 
-use crate::models::{AppLanguage, QwenModelVariant, SentenceItem, TtsStateEvent};
+use crate::models::{AppLanguage, QwenModelVariant, SentenceItem, Settings, TtsStateEvent};
 use crate::paths::AppPaths;
 use crate::storage::Storage;
 use crate::text_pipeline::{ProcessedSentence, TextPipeline};
-use crate::tts::alignment::align_words;
+use crate::tts::alignment::{WordTiming, align_words};
 use crate::tts::audio::{AudioOutput, AudioSnapshot, MODEL_SAMPLE_RATE};
+use crate::tts::context_merge::{PlannedSentence, plan_group, synthesize_group};
 use crate::tts::engine::PhononEngine;
-use crate::tts::pauses::{apply_clause_pause_boost, compute_trailing_pause_ms, trim_and_fade};
+use crate::tts::pauses::{compute_trailing_pause_ms, trim_and_fade};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
@@ -562,6 +564,7 @@ impl TtsController {
 
             // Pick next sentence index to synthesize (current + lookahead buffer)
             let target_prefetch = prefetch_target_for_voice(&self.storage.settings().voice_id);
+            let pipe = self.pipeline.read().unwrap().clone();
             let work = {
                 let mut s = self.session.write().unwrap();
                 if !matches!(
@@ -583,60 +586,24 @@ impl TtsController {
                 if next_idx >= s.sentences.len() || s.in_flight_indices.contains(&next_idx) {
                     continue;
                 }
-                s.in_flight_indices.insert(next_idx);
-                let sentence = s.sentences[next_idx].clone();
+                let group = plan_group(&s.sentences, &pipe, next_idx, |i| {
+                    !s.in_flight_indices.contains(&i)
+                });
+                for planned in &group {
+                    s.in_flight_indices.insert(planned.idx);
+                }
                 let generation = self.audio.generation();
-                Some((next_idx, sentence, generation))
+                Some((group, generation))
             };
 
-            let Some((idx, sentence, generation)) = work else {
+            let Some((group, generation)) = work else {
                 continue;
             };
+            let group_indices: Vec<usize> = group.iter().map(|planned| planned.idx).collect();
 
             let settings = self.storage.settings();
-            let pipe = self.pipeline.read().unwrap().clone();
-            let processed = pipe.process(&sentence.text);
-
             let speed = self.audio.current_speed();
-            let result = match processed {
-                ProcessedSentence::Skip { is_section_break } => {
-                    let mut dummy = sentence.clone();
-                    if is_section_break {
-                        dummy.is_section_break = true;
-                    }
-                    let pause_ms = compute_trailing_pause_ms(&dummy, &settings.pauses, speed);
-                    Ok((Vec::new(), pause_ms, Vec::new()))
-                }
-                ProcessedSentence::Speak(spoken_text) => {
-                    let cloned_meta = AppPaths::is_cloned_voice_id(&settings.voice_id)
-                        .then(|| self.storage.get_cloned_voice(&settings.voice_id))
-                        .flatten();
-                    match self.engine.synthesize(
-                        self.storage.paths(),
-                        settings.tts_language,
-                        settings.qwen_model_variant,
-                        cloned_meta.as_ref(),
-                        &spoken_text,
-                        &settings.voice_id,
-                    ) {
-                        Ok(raw_pcm) => {
-                            let trimmed = trim_and_fade(&raw_pcm, MODEL_SAMPLE_RATE);
-                            let boosted = apply_clause_pause_boost(
-                                trimmed,
-                                &spoken_text,
-                                settings.pauses.comma_extra_ms,
-                                settings.pauses.semicolon_extra_ms,
-                                MODEL_SAMPLE_RATE,
-                            );
-                            let timings = align_words(&sentence.text, &boosted, MODEL_SAMPLE_RATE);
-                            let pause_ms =
-                                compute_trailing_pause_ms(&sentence, &settings.pauses, speed);
-                            Ok((boosted, pause_ms, timings))
-                        }
-                        Err(err) => Err(err),
-                    }
-                }
-            };
+            let result = self.synthesize_group(&settings, speed, group);
 
             // Check if generation was cancelled while synthesizing
             if generation != self.audio.generation() {
@@ -644,18 +611,23 @@ impl TtsController {
             }
 
             match result {
-                Ok((pcm, pause_ms, timings)) => {
-                    self.audio
-                        .enqueue_speech(generation, idx, false, pcm, pause_ms, timings);
+                Ok(segments) => {
+                    for (idx, pcm, pause_ms, timings) in segments {
+                        self.audio
+                            .enqueue_speech(generation, idx, false, pcm, pause_ms, timings);
+                    }
                     let mut s = self.session.write().unwrap();
                     if generation != self.audio.generation() {
                         continue;
                     }
-                    s.in_flight_indices.remove(&idx);
+                    for idx in &group_indices {
+                        s.in_flight_indices.remove(idx);
+                    }
+                    let last_idx = *group_indices.last().unwrap_or(&0);
                     s.highest_enqueued_idx = Some(
                         s.highest_enqueued_idx
-                            .map(|h| h.max(idx))
-                            .unwrap_or(idx),
+                            .map(|h| h.max(last_idx))
+                            .unwrap_or(last_idx),
                     );
                     if matches!(s.transport, TransportState::Loading) {
                         s.transport = TransportState::Playing;
@@ -667,11 +639,55 @@ impl TtsController {
                         continue;
                     }
                     self.audio.set_paused(true);
-                    s.in_flight_indices.remove(&idx);
+                    for idx in &group_indices {
+                        s.in_flight_indices.remove(idx);
+                    }
                     s.transport = TransportState::Error(err);
                 }
             }
         }
+    }
+
+    fn synthesize_spoken(
+        &self,
+        settings: &Settings,
+        spoken_text: &str,
+    ) -> Result<Vec<f32>, String> {
+        let cloned_meta = AppPaths::is_cloned_voice_id(&settings.voice_id)
+            .then(|| self.storage.get_cloned_voice(&settings.voice_id))
+            .flatten();
+        self.engine.synthesize(
+            self.storage.paths(),
+            settings.tts_language,
+            settings.qwen_model_variant,
+            cloned_meta.as_ref(),
+            spoken_text,
+            &settings.voice_id,
+        )
+    }
+
+    /// Synthesizes a planned group into per-sentence `(idx, pcm, trailing pause, word timings)`.
+    fn synthesize_group(
+        &self,
+        settings: &Settings,
+        speed: f32,
+        group: Vec<PlannedSentence>,
+    ) -> Result<Vec<SynthesizedSegment>, String> {
+        let pieces = synthesize_group(group, &settings.pauses, &mut |text| {
+            self.synthesize_spoken(settings, text)
+        })?;
+        Ok(pieces
+            .into_iter()
+            .map(|piece| {
+                let timings = if piece.pcm.is_empty() {
+                    Vec::new()
+                } else {
+                    align_words(&piece.pause_sent.text, &piece.pcm, MODEL_SAMPLE_RATE)
+                };
+                let pause_ms = compute_trailing_pause_ms(&piece.pause_sent, &settings.pauses, speed);
+                (piece.idx, piece.pcm, pause_ms, timings)
+            })
+            .collect())
     }
 
     fn run_ticker_loop(&self, app: AppHandle) {
@@ -928,6 +944,8 @@ fn should_persist_progress(
         .map(|(last_bid, last_sid)| last_bid != book_id || *last_sid != sentence_idx)
         .unwrap_or(true)
 }
+
+type SynthesizedSegment = (usize, Vec<f32>, u32, Vec<WordTiming>);
 
 fn prefetch_target_for_voice(voice_id: &str) -> usize {
     if AppPaths::is_cloned_voice_id(voice_id) {

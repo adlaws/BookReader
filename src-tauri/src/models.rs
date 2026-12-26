@@ -129,6 +129,8 @@ pub enum BookFormat {
     Epub,
     Docx,
     Txt,
+    /// Mobipocket / Kindle (`.mobi`, `.azw`, `.azw3`, `.prc`); stored as `.mobi`.
+    Mobi,
 }
 
 impl BookFormat {
@@ -138,6 +140,7 @@ impl BookFormat {
             "epub" => Some(Self::Epub),
             "docx" => Some(Self::Docx),
             "txt" => Some(Self::Txt),
+            "mobi" | "azw" | "azw3" | "prc" => Some(Self::Mobi),
             _ => None,
         }
     }
@@ -148,6 +151,7 @@ impl BookFormat {
             Self::Epub => "epub",
             Self::Docx => "docx",
             Self::Txt => "txt",
+            Self::Mobi => "mobi",
         }
     }
 }
@@ -912,6 +916,17 @@ pub enum ExportFormat {
 pub enum ExportScope {
     EntireBook,
     Range,
+    /// Entire book, written as one numbered file per chapter.
+    Chapters,
+}
+
+/// Chapter start marker sent with an export request (taken from the book's TOC).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ExportChapter {
+    pub title: String,
+    pub sentence_idx: usize,
+    #[serde(default)]
+    pub level: usize,
 }
 
 /// Request from frontend to export book sentences to WAV or MP3.
@@ -927,6 +942,8 @@ pub struct ExportRequest {
     pub speed: f32,
     pub output_path: String,
     pub sentences: Vec<SentenceItem>,
+    #[serde(default)]
+    pub chapters: Vec<ExportChapter>,
 }
 
 /// Progress update emitted continuously over `export:progress`.

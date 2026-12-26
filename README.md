@@ -52,12 +52,12 @@ See [android/README.md](android/README.md) for full Android details, tablet/fold
 1. On your Android phone or tablet (Android 8.0+), download **[BookReader-android-arm64.apk](https://github.com/revisionhiep-create/BookReader/releases/latest/download/BookReader-android-arm64.apk)**.
 2. Open the downloaded `.apk` from your browser downloads or **Files** app. If prompted, allow **"Install unknown apps"** for that browser/file manager (Developer Mode / USB debugging is **not** required — `com.bookreader.android` is signed and registered in Android Developer Console).
 3. Launch **BookReader** and allow **Notifications** when prompted so background/lock-screen playback controls appear.
-4. Choose your preferred language (**English** with Phonon 31M ~65 MB, or **French / German / Spanish / Portuguese / Italian / Dutch** with Kyutai Pocket TTS ~209 MB) and tap **Download**, then tap **Import Book** to open a **PDF**, **EPUB**, **DOCX**, or **TXT** file.
+4. Choose your preferred language (**English** with Phonon 31M ~65 MB, or **French / German / Spanish / Portuguese / Italian / Dutch** with Kyutai Pocket TTS ~209 MB) and tap **Download**, then tap **Import Book** to open a **PDF**, **EPUB**, **MOBI**, **DOCX**, or **TXT** file.
 *(Note: Voice Cloning is intentionally excluded on Android to keep mobile size and memory low; all 7 offline TTS languages, full 7-language UI, swipeable bottom sheets, adjustable captions, background narration with configurable **Audio Interruptions** in **Settings → General**, and WAV/MP3 export are included.)*
 
 ### First-Time Setup & Reading
 1. **First-Time Voice Engine Setup**: Select your language (auto-detected from your system locale, changeable anytime in **Settings**) and click **Download** to install Phonon 31M (~65 MB for English) or Kyutai Pocket TTS (~209 MB for FR/DE/ES/PT/IT/NL) into `BookReader_Data/models/`.
-2. **Open a Book & Listen**: Click **Import Book** (or open **Library**) and pick a **PDF**, **EPUB**, **DOCX**, or **TXT** file — or on **Windows** and **macOS**, drag and drop files or folders straight from File Explorer or Finder onto the BookReader window. Click any sentence to jump, or press `Space` to Play/Pause.
+2. **Open a Book & Listen**: Click **Import Book** (or open **Library**) and pick a **PDF**, **EPUB**, **MOBI**, **DOCX**, or **TXT** file — or on **Windows** and **macOS**, drag and drop files or folders straight from File Explorer or Finder onto the BookReader window. Click any sentence to jump, or press `Space` to Play/Pause.
 3. **Switch Languages, Voices, or Clone a Custom Voice**: Download or switch between any of the 7 TTS languages in **Settings → Languages**, browse language-filtered voices in the **Voice Picker** (with native flagship speakers pinned first), or open **Voice Cloning** (`0.6B-Base` ~2.5 GB or `1.7B-Base` ~4.5 GB) with a 3–30s audio clip (uses NVIDIA CUDA on Windows if available, Apple Metal GPU on Apple Silicon, or CPU fallback).
 4. **Controls**: Toggle **Closed Captions (CC)** (`A-`/`21px`/`A+`), zoom with `Ctrl`/`⌘` + `+/-` or `Ctrl`/`⌘` + Wheel, toggle **Dark Page** on PDFs, and drag **Header & Footer Ignore Margins** on PDFs.
 
@@ -81,12 +81,12 @@ All 7 languages are **ungated** on Hugging Face (no account or API key required)
 
 ## Features
 
-- **Document Support with Inline Images & PDF Reflow Text**: Read **PDF**, **EPUB**, **DOCX** (Word), and **TXT** files while keeping embedded document images intact, or toggle **Reflow Text** on PDFs for clean prose wrapping and typography control.
+- **Document Support with Inline Images & PDF Reflow Text**: Read **PDF**, **EPUB**, **MOBI** (DRM-free Kindle `.mobi` / `.azw` / `.azw3` / `.prc`), **DOCX** (Word), and **TXT** files while keeping embedded document images intact, or toggle **Reflow Text** on PDFs for clean prose wrapping and typography control.
 - **Library Gallery & List Views, Folders, Covers & Sorting**:
   - Switch between persistent **Gallery** (cover-first grid with stacked folder previews) and **List** (compact rows with cover thumbnails) modes across Windows, macOS, Linux, and Android (tuned with 2–3 column phone grids and horizontal mobile rows).
   - Organize books with single-level **Folders** and **All Books** tabs, `Library > Folder` breadcrumbs, folder creation/rename/delete (choosing **Keep Books** or **Delete Books** when deleting non-empty folders), a **Move to Folder** picker (with inline **Create & Move**), desktop drag-and-drop and multi-select batch move/delete, and automatic filing when importing inside a folder.
-  - **Desktop Drag-and-Drop Import**: Dragging `PDF`, `EPUB`, `DOCX`, or `TXT` files or folders from Windows File Explorer or macOS Finder over the app dims the window with a folder-with-`+` drop overlay and imports them straight into your library (or directly into the currently open library folder).
-  - Automatically caches **EPUB** embedded artwork and **PDF Page 1** thumbnails (including background backfill for older imported books) with clean typographic fallback covers for DOCX/TXT/unillustrated books.
+  - **Desktop Drag-and-Drop Import**: Dragging `PDF`, `EPUB`, `MOBI`, `DOCX`, or `TXT` files or folders from Windows File Explorer or macOS Finder over the app dims the window with a folder-with-`+` drop overlay and imports them straight into your library (or directly into the currently open library folder).
+  - Automatically caches **EPUB** and **MOBI** embedded artwork and **PDF Page 1** thumbnails (including background backfill for older imported books) with clean typographic fallback covers for DOCX/TXT/unillustrated books.
   - Persistent **Recent**, **Title A–Z**, and **Date Added** book sorting alongside global search across all folders and books.
 - **7 Offline Languages (Phonon 31M + Kyutai Pocket TTS) & Voice Picker Model Detection**:
   - **English (`en`)**: 37 Gradium Phonon 31M voices (US, UK, and Character voices).
@@ -98,7 +98,7 @@ All 7 languages are **ungated** on Hugging Face (no account or API key required)
   - Highlights the active sentence accurately on the PDF canvas overlay (without cross-page bleed) or rich text view and scrolls smoothly along the top of the viewport.
   - Toggleable **Closed Captions** bar shows smooth 60–120 FPS latency-compensated word-by-word highlighting with adjustable caption font size (`A-` / `21px` / `A+` in the top toolbar and a slider in **Settings**).
 - **Page Zoom & Dark Mode**:
-  - Top-toolbar **Page Zoom** controls (`-` / `100%` / `+`), keyboard shortcuts, and `Ctrl+Wheel` across PDF, EPUB, DOCX, and TXT.
+  - Top-toolbar **Page Zoom** controls (`-` / `100%` / `+`), keyboard shortcuts, and `Ctrl+Wheel` across PDF, EPUB, MOBI, DOCX, and TXT.
   - Toggleable **Dark / Light** theme plus a **Dark Page** toggle in the top toolbar to invert white PDF pages when reading in dark mode.
 - **Smart Auto-Scroll ("Back to reading")**:
   - Scroll freely anywhere in a book to re-read or skim ahead while narration continues.
@@ -112,7 +112,7 @@ All 7 languages are **ungated** on Hugging Face (no account or API key required)
   - Per-punctuation pause configuration for periods (`.`), commas (`,`), semicolons (`;`), and paragraph breaks.
   - Smooth `0.50x`–`3.00x` WSOLA time-stretching preserves natural pitch, paired with system media key integration and Windows wake lock during playback/export.
 - **Search, TOC, Bookmarks, Warmup Banner & Audio Export**:
-  - Full-document search (`Ctrl+F`), chapter Table of Contents, automatic position saving with instant bookmark jump, a startup/model-warmup & PDF indexing status banner, chapter/minute sleep timers, and multi-minute offline **WAV / MP3** export with live progress bars.
+  - Full-document search (`Ctrl+F`), chapter Table of Contents, automatic position saving with instant bookmark jump, a startup/model-warmup & PDF indexing status banner, chapter/minute sleep timers, and multi-minute offline **WAV / MP3** export with live progress bars. MP3 exports embed ID3v2 chapter markers (CHAP/CTOC) from the book's Table of Contents for chapter navigation in supporting players, and the **Entire Book – One File per Chapter** scope writes numbered per-chapter files (`Title - 01 - Chapter.mp3`) beside the chosen file (desktop only).
 - **Persistent Window Placement & Multi-Monitor Safeguards**:
   - Remembers your window position, size, and maximized state across launches, and automatically relocates onto active screen real estate if a previously used monitor is disconnected.
 - **Tabbed Settings, In-App Update Checks & Android Audio Interruptions**:
@@ -148,7 +148,7 @@ BookReader automatically initializes two folders:
   - `BookReader_Data/models/qwen3-tts-1.7b-base/` — downloaded Qwen3-TTS 1.7B-Base weights and 12Hz speech tokenizer (Best Quality, ~4.5 GB)
   - `BookReader_Data/voices/` — downloaded Phonon voice files, `pocket/<lang>/` Pocket speaker embeddings, and `cloned/` custom voice prompts
   - `BookReader_Data/books/` — imported copies of your books and cached assets
-  - `BookReader_Data/covers/` — cached EPUB and PDF Page 1 cover thumbnails for Library views and system/lock-screen media controls
+  - `BookReader_Data/covers/` — cached EPUB/MOBI and PDF Page 1 cover thumbnails for Library views and system/lock-screen media controls
 - **User Preferences** (`%APPDATA%\Bookreader\` on Windows, `~/Library/Application Support/Bookreader/` on macOS, `~/.config/Bookreader/` on Linux, private app storage on Android):
   - Saved immediately on every setting change: UI language (`ui_language`), active TTS language (`tts_language`), theme, voice, speed, typography, zoom, caption font size, pause durations, dark PDF page state, PDF reflow state, library view mode & sort order, pronunciation rules, ignore rules, library folders (`folders.json`), reading progress/bookmarks, Android audio interruption preferences, update-check preferences, and saved desktop window geometry (`window_state.json`).
 
@@ -157,6 +157,43 @@ BookReader automatically initializes two folders:
 ## Building from Source
 
 See [windows/README.md](windows/README.md) for Windows build instructions, [macos/README.md](macos/README.md) for macOS `.app` & `.dmg` instructions, [linux/README.md](linux/README.md) for Linux AppImage/`.deb`/`.rpm` instructions, and [android/README.md](android/README.md) for Android APK build & emulator instructions.
+
+### Development container
+
+With Docker and the VS Code Dev Containers extension installed, open this folder
+and select **Dev Containers: Reopen in Container**. The container installs Node.js,
+Rust, Linux Tauri build dependencies, and the project's npm and Cargo dependencies.
+It mounts the parent `~/workspace` directory, so sibling projects are accessible.
+
+Run `npm run verify:frontend` for frontend checks, or `linux/build.sh` to build
+Linux bundles. Running the desktop application requires a graphical display and
+audio access configured on the host. Android, Windows, macOS, and GPU-specific
+toolchains are not included.
+
+### Cloned voice export performance
+
+Cloned voice exports run one Qwen3-TTS instance by default. Each extra export
+worker loads its own copy of the model. Measurements on CUDA showed that extra
+in-process workers make exports slower, not faster: the CUDA driver serialises
+kernel launches from all threads in a process, and a single worker already keeps
+the GPU busy.
+
+BookReader builds `qwen_tts` and `candle-core` from patched copies in
+[`src-tauri/patches`](src-tauri/patches/README.md). The patches remove per-token
+overhead in sampling, rotary embeddings, the KV cache and kernel lookup. They
+make cloned voice synthesis about 10% faster on the 1.7B model and 14% faster
+on the 0.6B model.
+
+To try more workers on your own hardware, set `BOOKREADER_QWEN_EXPORT_WORKERS`
+(`1` to `4`) before starting BookReader. On CUDA the count is reduced to what
+fits in free VRAM, with a reserve kept for the rest of the system, and short
+exports use at most one worker per four sentences.
+
+Each cloned voice export logs a `Cloned voice export timing summary` line at
+info level. It reports the worker and sentence counts, wall time, audio
+seconds produced, `realtime_factor` (audio seconds divided by wall time; larger
+is faster), and totals for synthesis, writer waiting, post-processing and
+encoding.
 
 ---
 

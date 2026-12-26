@@ -4,11 +4,14 @@ use crate::documents::sentence_split::split_sentences;
 use crate::models::{BookMeta, ChapterHtml, DocumentPayload, SentenceItem, TocEntry};
 use std::path::Path;
 
-pub fn parse_txt(path: &Path, mut book: BookMeta) -> Result<DocumentPayload, String> {
+pub fn parse_txt(path: &Path, book: BookMeta) -> Result<DocumentPayload, String> {
     let bytes = std::fs::read(path).map_err(|e| format!("Failed reading TXT: {e}"))?;
     let raw = decode_txt_bytes(&bytes);
-    let raw = raw.as_str();
+    parse_txt_text(&raw, book)
+}
 
+/// Builds a plain-text document (blank-line paragraphs, detected chapter headings) from decoded text.
+pub(crate) fn parse_txt_text(raw: &str, mut book: BookMeta) -> Result<DocumentPayload, String> {
     let mut sentences: Vec<SentenceItem> = Vec::new();
     let mut toc: Vec<TocEntry> = Vec::new();
     let mut html = String::with_capacity(raw.len() + 4096);

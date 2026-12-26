@@ -3,9 +3,9 @@ import type { AppLanguage } from "./i18n";
 export type { AppLanguage };
 export type ThemeMode = "dark" | "light";
 export type BracketMode = "strip_brackets_read_inner" | "skip_bracketed_content" | "keep";
-export type BookFormat = "pdf" | "epub" | "docx" | "txt";
+export type BookFormat = "pdf" | "epub" | "docx" | "txt" | "mobi";
 export type ExportFormat = "wav" | "mp3";
-export type ExportScope = "entire_book" | "range";
+export type ExportScope = "entire_book" | "range" | "chapters";
 export type QwenModelVariant = "0.6b" | "1.7b";
 export type LibraryViewMode = "gallery" | "list";
 export type LibrarySortBy = "recent" | "title" | "date_added";
@@ -305,6 +305,14 @@ export interface ExportRequest {
   speed: number;
   output_path: string;
   sentences: SentenceItem[];
+  /** Chapter starts (from the TOC) used for MP3 chapter markers and per-chapter files. */
+  chapters: ExportChapter[];
+}
+
+export interface ExportChapter {
+  title: string;
+  sentence_idx: number;
+  level: number;
 }
 
 export interface ExportProgressEvent {

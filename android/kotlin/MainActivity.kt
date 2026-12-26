@@ -136,12 +136,13 @@ class MainActivity : TauriActivity() {
         cleanName = ""
       }
 
-      val supportedExt = Regex("\\.(epub|pdf|docx|txt|json)$", RegexOption.IGNORE_CASE)
+      val supportedExt = Regex("\\.(epub|mobi|azw|azw3|prc|pdf|docx|txt|json)$", RegexOption.IGNORE_CASE)
       if (cleanName.isEmpty() || !supportedExt.containsMatchIn(cleanName)) {
         val mime = resolver.getType(uri) ?: ""
         val ext = when {
           mime.contains("pdf") -> ".pdf"
           mime.contains("epub") -> ".epub"
+          mime.contains("mobipocket") || mime.contains("amazon.ebook") -> ".mobi"
           mime.contains("wordprocessingml") || mime.contains("docx") -> ".docx"
           mime.contains("text/plain") -> ".txt"
           mime.contains("json") -> ".json"

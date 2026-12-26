@@ -2,6 +2,7 @@
 
 pub mod docx;
 pub mod epub;
+pub mod mobi;
 pub mod sentence_split;
 pub mod txt;
 
@@ -56,7 +57,7 @@ where
         .and_then(|e| e.to_str())
         .ok_or_else(|| "Selected file has no extension".to_string())?;
     let format = BookFormat::from_extension(ext)
-        .ok_or_else(|| format!("Unsupported format '.{ext}'. Supported: PDF, EPUB, DOCX, TXT"))?;
+        .ok_or_else(|| format!("Unsupported format '.{ext}'. Supported: PDF, EPUB, MOBI/AZW/AZW3/PRC, DOCX, TXT"))?;
 
     let fallback_title = Path::new(original_filename)
         .file_stem()
@@ -96,11 +97,17 @@ where
         folder_id: None,
     };
 
-    // For EPUB/DOCX/TXT, parse immediately to populate metadata (title, sentence & word counts)
-    if book.format != BookFormat::Pdf
-        && let Ok(parsed) = load_non_pdf_document(&dest, book.clone())
-    {
-        book = parsed.book;
+    // For EPUB/DOCX/TXT/MOBI, parse immediately to populate metadata (title, sentence & word counts)
+    if book.format != BookFormat::Pdf {
+        match load_non_pdf_document(&dest, book.clone()) {
+            Ok(parsed) => book = parsed.book,
+            // MOBI files are often DRM-protected or Topaz; reject them up front with the reason.
+            Err(e) if book.format == BookFormat::Mobi => {
+                let _ = fs::remove_file(&dest);
+                return Err(format!("Can't import '{original_filename}': {e}"));
+            }
+            Err(_) => {}
+        }
     }
     if book.title.trim().is_empty() {
         book.title = fallback_title;
@@ -167,6 +174,9 @@ pub fn save_book_cover_bytes(
     Ok(dest)
 }
 
+/// Reads an embedded cover image, returning its bytes and file extension.
+type CoverExtractor = fn(&Path) -> Option<(Vec<u8>, &'static str)>;
+
 /// Extracts and caches an embedded cover image into `BookReader_Data/covers/` if not already cached.
 pub fn extract_and_cache_book_cover(book: &mut BookMeta, paths: &AppPaths) -> Option<PathBuf> {
     if let Some(ref existing) = book.cover_filename
@@ -178,12 +188,14 @@ pub fn extract_and_cache_book_cover(book: &mut BookMeta, paths: &AppPaths) -> Op
         return Some(existing_path);
     }
 
-    if book.format != BookFormat::Epub {
-        return None;
-    }
+    let extract: CoverExtractor = match book.format {
+        BookFormat::Epub => epub::extract_epub_cover,
+        BookFormat::Mobi => mobi::extract_mobi_cover,
+        _ => return None,
+    };
 
     let book_file = paths.book_path(&book.stored_filename).ok()?;
-    let (bytes, ext) = epub::extract_epub_cover(&book_file)?;
+    let (bytes, ext) = extract(&book_file)?;
     let cover_filename = format!("{}.{ext}", book.id);
     let dest = write_cover_bytes_atomically(paths, &cover_filename, &bytes).ok()?;
     book.cover_filename = Some(cover_filename);
@@ -385,17 +397,18 @@ pub fn expand_dropped_book_paths(raw_paths: &[String]) -> ExpandedDropPaths {
     expand_dropped_book_paths_with_limit(raw_paths, MAX_DROP_IMPORT_FILES)
 }
 
-/// Parses an EPUB, DOCX, or TXT document from disk into HTML + sentences + TOC.
+/// Parses an EPUB, MOBI, DOCX, or TXT document from disk into HTML + sentences + TOC.
 pub fn load_non_pdf_document(path: &Path, book: BookMeta) -> Result<DocumentPayload, String> {
     match book.format {
         BookFormat::Txt => txt::parse_txt(path, book),
         BookFormat::Docx => docx::parse_docx(path, book),
         BookFormat::Epub => epub::parse_epub(path, book),
+        BookFormat::Mobi => mobi::parse_mobi(path, book),
         BookFormat::Pdf => Err("PDF documents are rendered directly in the viewer".to_string()),
     }
 }
 
-/// Serves `bookmedia` custom protocol requests for PDFs (with HTTP Range support) and embedded EPUB/DOCX images.
+/// Serves `bookmedia` custom protocol requests for PDFs (with HTTP Range support) and embedded EPUB/DOCX/MOBI images.
 pub fn handle_media_request(
     paths: &AppPaths,
     storage: &Storage,
@@ -448,8 +461,25 @@ pub fn handle_media_request(
     match kind {
         "book" => serve_file_with_ranges(&file_path, request),
         "epub" | "docx" => serve_zip_entry(&file_path, inner_path),
+        "mobi" => serve_mobi_record(&file_path, inner_path),
         _ => error_response(StatusCode::NOT_FOUND, "Unknown media kind"),
     }
+}
+
+fn serve_mobi_record(book_path: &Path, record: &str) -> Response<Vec<u8>> {
+    let Ok(record) = record.parse::<usize>() else {
+        return error_response(StatusCode::BAD_REQUEST, "Invalid image record");
+    };
+    let Ok((bytes, ext)) = mobi::read_mobi_image(book_path, record) else {
+        return error_response(StatusCode::NOT_FOUND, "Embedded image not found");
+    };
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, guess_mime(&format!("image.{ext}")))
+        .header(header::CACHE_CONTROL, "max-age=3600")
+        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
+        .body(bytes)
+        .unwrap()
 }
 
 fn serve_cover_file(path: &Path, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
@@ -758,6 +788,47 @@ mod tests {
         assert_eq!(ent_doc.sentences.len(), 2);
         assert!(ent_doc.sentences[0].text.contains("Wait—what?"));
         assert!(ent_doc.sentences[1].text.contains("She smiled &custom; ran."));
+
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn imports_mobi_with_cover_and_serves_images_but_rejects_drm() {
+        let root =
+            std::env::temp_dir().join(format!("bookreader_mobi_test_{}", uuid::Uuid::new_v4()));
+        let paths = AppPaths::from_roots(root.join("appdata"), root.join("data")).unwrap();
+        let storage = Storage::load(paths.clone()).unwrap();
+
+        let src = root.join("Kindle Book.azw3");
+        fs::write(&src, mobi::tests::sample_mobi(0)).unwrap();
+        let book = import_book(&src, &storage).unwrap();
+        assert_eq!(book.format, BookFormat::Mobi);
+        assert_eq!(book.title, "Real Title");
+        assert!(book.stored_filename.ends_with(".mobi"));
+        assert_eq!(book.cover_filename, Some(format!("{}.png", book.id)));
+
+        let get = |rel: &str| {
+            let req = Request::builder()
+                .uri(format!("{}/mobi/{}/{rel}", media_base_url(), book.id))
+                .body(Vec::new())
+                .unwrap();
+            handle_media_request(&paths, &storage, &req)
+        };
+        let image = get("3");
+        assert_eq!(image.status(), StatusCode::OK);
+        assert_eq!(image.headers()[header::CONTENT_TYPE], "image/png");
+        assert_eq!(image.body(), mobi::tests::PNG);
+        assert_eq!(get("1").status(), StatusCode::NOT_FOUND);
+        assert_eq!(get("abc").status(), StatusCode::BAD_REQUEST);
+
+        let drm_src = root.join("locked.mobi");
+        fs::write(&drm_src, mobi::tests::sample_mobi(2)).unwrap();
+        let err = import_book(&drm_src, &storage).unwrap_err();
+        assert!(err.contains("DRM"), "{err}");
+        assert_eq!(storage.library().len(), 1);
+        let books_dir = paths.book_path(&book.stored_filename).unwrap();
+        let stored: Vec<_> = fs::read_dir(books_dir.parent().unwrap()).unwrap().collect();
+        assert_eq!(stored.len(), 1, "rejected MOBI must not be left in the books folder");
 
         let _ = fs::remove_dir_all(root);
     }

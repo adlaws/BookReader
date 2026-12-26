@@ -6,6 +6,7 @@ mod downloader;
 mod exporter;
 mod media_keys;
 mod models;
+mod ordered_pool;
 mod paths;
 pub mod self_test;
 mod sleep_timer;

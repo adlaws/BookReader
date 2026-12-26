@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { renderExportModal, sanitizeExportFilename } from "../src/components/export_modal";
+import { countChapterFiles, renderExportModal, sanitizeExportFilename } from "../src/components/export_modal";
 import { state } from "../src/state";
 
 describe("export_modal", () => {
@@ -9,6 +9,7 @@ describe("export_modal", () => {
     state.bootstrap = null;
     state.activeModal = "export";
     state.exportProgress = null;
+    state.toc = [];
     state.sentences = [
       {
         id: 0,
@@ -101,5 +102,47 @@ describe("export_modal", () => {
     await vi.waitFor(() => expect(saveDialogMock).toHaveBeenCalledTimes(3));
     expect(invokeMock).toHaveBeenCalledTimes(2);
     expect(toastMock).not.toHaveBeenCalled();
+  });
+
+  it("offers a per-chapter scope only when the book has a TOC and sends chapters with the export", async () => {
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    renderExportModal(host, { onClose: vi.fn(), onToast: vi.fn() });
+    expect(host.querySelector('#exp-scope option[value="chapters"]')).toBeNull();
+
+    state.sentences = Array.from({ length: 30 }, (_, id) => ({ ...state.sentences[0], id }));
+    state.toc = [
+      { title: "One", sentence_idx: 5, page: null, level: 1 },
+      { title: "One, part A", sentence_idx: 5, page: null, level: 2 },
+      { title: "Two", sentence_idx: 20, page: null, level: 1 },
+      { title: "Stale", sentence_idx: 99, page: null, level: 1 },
+    ];
+    const invokeMock = vi.fn().mockResolvedValue("job-1");
+    window.__BOOKREADER_MOCK__ = {
+      invoke: invokeMock,
+      listen: vi.fn().mockResolvedValue(() => {}),
+      openDialog: vi.fn().mockResolvedValue(null),
+      saveDialog: vi.fn().mockResolvedValue("/music/Dune.mp3"),
+    };
+    renderExportModal(host, { onClose: vi.fn(), onToast: vi.fn() });
+    const scope = host.querySelector<HTMLSelectElement>("#exp-scope")!;
+    // Front matter (sentences 0-4) plus two distinct chapter starts.
+    expect(scope.querySelector('option[value="chapters"]')!.textContent).toContain("(3)");
+
+    scope.value = "chapters";
+    scope.dispatchEvent(new Event("change"));
+    host.querySelector<HTMLButtonElement>("#btn-start-export")!.click();
+    await vi.waitFor(() => expect(invokeMock).toHaveBeenCalledTimes(1));
+    expect(invokeMock).toHaveBeenCalledWith("start_audio_export", {
+      req: expect.objectContaining({
+        scope: "chapters",
+        chapters: [
+          { title: "One", sentence_idx: 5, level: 1 },
+          { title: "One, part A", sentence_idx: 5, level: 2 },
+          { title: "Two", sentence_idx: 20, level: 1 },
+        ],
+      }),
+    });
+    expect(countChapterFiles([{ title: "A", sentence_idx: 0, level: 1 }])).toBe(1);
   });
 });

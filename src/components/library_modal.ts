@@ -231,7 +231,7 @@ function pickBookViaInput(): Promise<File | null> {
     const input = document.createElement("input");
     input.type = "file";
     input.accept =
-      ".pdf,.epub,.docx,.txt,application/pdf,application/epub+zip,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain";
+      ".pdf,.epub,.mobi,.azw,.azw3,.prc,.docx,.txt,application/pdf,application/epub+zip,application/x-mobipocket-ebook,application/vnd.amazon.ebook,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain";
     input.style.display = "none";
     document.body.appendChild(input);
     const cleanup = () => input.remove();
@@ -257,7 +257,7 @@ export async function pickAndImportBook(
   try {
     picked = await openDialog({
       multiple: false,
-      filters: [{ name: tr("library_books_filter"), extensions: ["pdf", "epub", "docx", "txt"] }],
+      filters: [{ name: tr("library_books_filter"), extensions: ["pdf", "epub", "mobi", "azw", "azw3", "prc", "docx", "txt"] }],
     });
   } catch {
     const file = await pickBookViaInput();
@@ -648,7 +648,7 @@ function collectBackfillCandidates(): BookMeta[] {
       seen.has(book.id) ||
       book.cover_filename ||
       coverBackfillAttempted.has(book.id) ||
-      (book.format !== "epub" && book.format !== "pdf")
+      (book.format !== "epub" && book.format !== "mobi" && book.format !== "pdf")
     ) {
       return;
     }
@@ -685,7 +685,8 @@ function scheduleMissingCoverBackfill(container: HTMLElement): void {
 
   void (async () => {
     try {
-      const epubs = candidates.filter((b) => b.format === "epub");
+      // EPUB and MOBI covers are extracted by the backend `ensure_epub_covers` command.
+      const epubs = candidates.filter((b) => b.format === "epub" || b.format === "mobi");
       const pdfs = candidates.filter((b) => b.format === "pdf");
 
       for (let i = 0; i < epubs.length; i += 6) {

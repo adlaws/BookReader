@@ -36,6 +36,6 @@
       "rpm"
     ],
     "category": "Music",
-    "longDescription": "Offline neural text-to-speech book reader for PDF, EPUB, DOCX, and TXT files, with 7-language UI and local voices."
+    "longDescription": "Offline neural text-to-speech book reader for PDF, EPUB, MOBI, DOCX, and TXT files, with 7-language UI and local voices."
   }
 }

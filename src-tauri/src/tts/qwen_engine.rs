@@ -28,6 +28,8 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 #[cfg(all(feature = "voice-cloning", not(target_os = "android")))]
 use std::sync::{Mutex, OnceLock, RwLock};
+#[cfg(all(feature = "voice-cloning", not(target_os = "android")))]
+use std::time::Instant;
 
 pub const QWEN_SAMPLE_RATE: u32 = 24_000;
 pub const MIN_REF_DURATION_SEC: f32 = 3.0;
@@ -113,6 +115,131 @@ fn cpu_device_label() -> &'static str {
     }
 }
 
+/// Compute backend that a loaded Qwen3-TTS instance runs on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum QwenAccel {
+    Cpu,
+    Cuda,
+    Metal,
+}
+
+#[cfg(all(feature = "voice-cloning", not(target_os = "android")))]
+impl QwenAccel {
+    fn of(device: &Device) -> Self {
+        match device {
+            Device::Cpu => Self::Cpu,
+            Device::Cuda(_) => Self::Cuda,
+            Device::Metal(_) => Self::Metal,
+        }
+    }
+}
+
+/// Hard upper bound on concurrent Qwen3-TTS instances used by one export.
+pub const QWEN_EXPORT_MAX_WORKERS: usize = 4;
+/// Default instance count on every backend. Batch-1 decoding is bound by host-side kernel
+/// launches, and the CUDA driver serialises launches within one context, so extra in-process
+/// CUDA instances measured slower (RTX PRO 2000: 1.45x realtime with one worker, 1.35x with
+/// two). Extra workers stay available through [`QWEN_EXPORT_WORKERS_ENV`] for benchmarking.
+const QWEN_EXPORT_DEFAULT_WORKERS: usize = 1;
+/// Environment override for the export worker count (`1..=QWEN_EXPORT_MAX_WORKERS`).
+pub const QWEN_EXPORT_WORKERS_ENV: &str = "BOOKREADER_QWEN_EXPORT_WORKERS";
+/// VRAM kept free for the primary instance's activations, the desktop and other apps.
+const QWEN_EXPORT_VRAM_RESERVE_BYTES: u64 = 1536 * 1024 * 1024;
+/// Per-instance allowance on top of the weight files for KV cache, activations and workspaces.
+const QWEN_EXPORT_INSTANCE_HEADROOM_BYTES: u64 = 1024 * 1024 * 1024;
+/// Minimum sentences per worker; shorter exports do not amortise an extra model load.
+const QWEN_EXPORT_MIN_SENTENCES_PER_WORKER: usize = 4;
+
+/// Decides how many Qwen3-TTS instances an export should use (always at least 1).
+///
+/// Every backend defaults to one instance; an explicit override can request more. Extra CUDA
+/// instances are only planned when `free_vram` is known and each one fits after the reserve.
+pub(crate) fn plan_export_worker_count(
+    accel: QwenAccel,
+    free_vram: Option<u64>,
+    per_instance_bytes: u64,
+    override_workers: Option<usize>,
+    speakable_sentences: usize,
+) -> usize {
+    let cap = override_workers
+        .unwrap_or(QWEN_EXPORT_DEFAULT_WORKERS)
+        .clamp(1, QWEN_EXPORT_MAX_WORKERS)
+        .min((speakable_sentences / QWEN_EXPORT_MIN_SENTENCES_PER_WORKER).max(1));
+    if cap <= 1 {
+        return 1;
+    }
+    let extra_fit = match accel {
+        QwenAccel::Cuda => free_vram.map_or(0, |free| {
+            let usable = free.saturating_sub(QWEN_EXPORT_VRAM_RESERVE_BYTES);
+            usize::try_from(usable / per_instance_bytes.max(1)).unwrap_or(usize::MAX)
+        }),
+        QwenAccel::Cpu | QwenAccel::Metal => usize::MAX,
+    };
+    1 + (cap - 1).min(extra_fit)
+}
+
+/// Parses the export worker override; unset, empty, zero or invalid values mean "automatic".
+pub(crate) fn parse_export_workers_override(raw: Option<&str>) -> Option<usize> {
+    raw.map(str::trim)
+        .and_then(|v| v.parse::<usize>().ok())
+        .filter(|&n| n > 0)
+        .map(|n| n.min(QWEN_EXPORT_MAX_WORKERS))
+}
+
+#[cfg(all(feature = "voice-cloning", not(target_os = "android")))]
+fn qwen_instance_bytes(paths: &AppPaths, variant: QwenModelVariant) -> u64 {
+    let dir = paths.qwen_model_dir(variant);
+    let weights: u64 = ["model.safetensors", "speech_tokenizer/model.safetensors"]
+        .iter()
+        .filter_map(|rel| std::fs::metadata(dir.join(rel)).ok())
+        .map(|m| m.len())
+        .sum();
+    weights + QWEN_EXPORT_INSTANCE_HEADROOM_BYTES
+}
+
+#[cfg(all(feature = "voice-cloning", not(target_os = "android")))]
+fn free_device_memory(device: &Device) -> Option<u64> {
+    #[cfg(feature = "qwen-cuda")]
+    if let Ok(cuda) = device.as_cuda_device() {
+        cuda.cuda_stream().context().bind_to_thread().ok()?;
+        let (free, _total) = candle_core::cuda::cudarc::driver::result::mem_get_info().ok()?;
+        return u64::try_from(free).ok();
+    }
+    let _ = device;
+    None
+}
+
+/// Creates a device for an extra export instance matching the primary instance's backend.
+#[cfg(all(feature = "voice-cloning", not(target_os = "android")))]
+fn new_export_worker_device(accel: QwenAccel) -> Result<(Device, DType, String), String> {
+    match accel {
+        QwenAccel::Cpu => Ok((Device::Cpu, DType::F32, cpu_device_label().to_string())),
+        #[cfg(feature = "qwen-cuda")]
+        QwenAccel::Cuda => {
+            // A dedicated non-blocking stream lets this instance's kernels and host syncs run
+            // independently of the primary instance on the legacy default stream.
+            let device = Device::new_cuda_with_stream(0)
+                .map_err(|e| format!("Failed creating CUDA stream for export worker: {e}"))?;
+            let cuda = device
+                .as_cuda_device()
+                .map_err(|e| format!("Export worker CUDA device unavailable: {e}"))?;
+            // SAFETY: every tensor of this instance is allocated, used and freed on this device's
+            // single stream by one worker thread, so cudarc's cross-stream event tracking (which
+            // would add event records/waits to every kernel launch) is unnecessary.
+            unsafe { cuda.cuda_stream().context().disable_event_tracking() };
+            Ok((device, DType::BF16, "CUDA GPU (BF16)".to_string()))
+        }
+        #[cfg(feature = "qwen-metal")]
+        QwenAccel::Metal => {
+            let device = Device::new_metal(0)
+                .map_err(|e| format!("Failed creating Metal device for export worker: {e}"))?;
+            Ok((device, DType::F32, "Apple Metal GPU (F32)".to_string()))
+        }
+        #[allow(unreachable_patterns)]
+        other => Err(format!("{other:?} export workers are not supported in this build")),
+    }
+}
+
 #[cfg(all(feature = "voice-cloning", not(target_os = "android")))]
 struct LoadedQwen {
     variant: QwenModelVariant,
@@ -123,6 +250,206 @@ struct LoadedQwen {
     prompt_cache: HashMap<String, VoiceClonePromptItem>,
 }
 
+#[cfg(all(feature = "voice-cloning", not(target_os = "android")))]
+impl LoadedQwen {
+    fn open_loader(paths: &AppPaths, variant: QwenModelVariant) -> Result<ModelLoader, String> {
+        if !paths.qwen_model_ready_for(variant) {
+            return Err(format!(
+                "{} model files are not downloaded yet. Download them in Voice Cloning.",
+                variant.display_name()
+            ));
+        }
+        ModelLoader::from_local_dir(paths.qwen_model_dir(variant))
+            .map_err(|e| format!("Failed opening {} model directory: {e}", variant.display_name()))
+    }
+
+    fn loader_config(dtype: DType) -> LoaderConfig {
+        LoaderConfig {
+            dtype,
+            load_tokenizer: true,
+            load_text_tokenizer: true,
+            load_generate_config: true,
+            use_flash_attn: false,
+        }
+    }
+
+    /// Loads `variant` on exactly `device` (no fallback).
+    fn load_on_device(
+        paths: &AppPaths,
+        variant: QwenModelVariant,
+        device: Device,
+        dtype: DType,
+        device_label: String,
+    ) -> Result<Self, String> {
+        let loader = Self::open_loader(paths, variant)?;
+        let model = loader
+            .load_tts_model(&device, &Self::loader_config(dtype))
+            .map_err(|e| format!("Failed loading {} model: {e}", variant.display_name()))?;
+        Ok(Self {
+            variant,
+            model,
+            device,
+            dtype,
+            device_label,
+            prompt_cache: HashMap::new(),
+        })
+    }
+
+    /// Returns the voice-clone prompt for `voice_id` on this instance's device, loading the
+    /// saved prompt (or rebuilding it from the reference WAV) on first use.
+    fn resolve_prompt(
+        &mut self,
+        paths: &AppPaths,
+        voice_id: &str,
+        voice_meta: Option<&ClonedVoiceMeta>,
+    ) -> Result<VoiceClonePromptItem, String> {
+        if let Some(cached) = self.prompt_cache.get(voice_id) {
+            return Ok(cached.clone());
+        }
+        let variant = self.variant;
+        let variant_prompt_path = paths.cloned_voice_prompt_path_for(voice_id, variant)?;
+        let legacy_prompt_path = (variant == QwenModelVariant::Quality1_7B)
+            .then(|| paths.cloned_voice_prompt_path(voice_id).ok())
+            .flatten();
+
+        let loaded_prompt = if variant_prompt_path.is_file() {
+            load_voice_prompt(&variant_prompt_path, &self.device, self.dtype)
+                .map_err(|e| format!("Failed loading cloned voice {voice_id}: {e}"))?
+        } else if let Some(ref legacy) = legacy_prompt_path
+            && legacy.is_file()
+        {
+            load_voice_prompt(legacy, &self.device, self.dtype)
+                .map_err(|e| format!("Failed loading legacy cloned voice {voice_id}: {e}"))?
+        } else {
+            let ref_wav_path = paths.cloned_voice_ref_wav_path(voice_id)?;
+            if !ref_wav_path.is_file() {
+                return Err(format!("Cloned voice files are missing for {voice_id}"));
+            }
+            let audio = load_audio(
+                AudioInput::FilePath(ref_wav_path.to_string_lossy().into_owned()),
+                Some(QWEN_SAMPLE_RATE),
+            )
+            .map_err(|e| format!("Failed reading cloned reference audio for {voice_id}: {e}"))?;
+            let sample_len = audio.samples.len();
+            let ref_tensor = Tensor::from_vec(audio.samples, (sample_len,), &self.device)
+                .map_err(|e| format!("Failed preparing reference tensor for {voice_id}: {e}"))?;
+            let clean_ref_text = voice_meta
+                .filter(|m| m.icl_mode)
+                .and_then(|m| m.ref_text.as_deref())
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+                .map(ToString::to_string);
+            let x_vector_only = clean_ref_text.is_none();
+            let prompt = self
+                .model
+                .create_voice_clone_prompt_from_audio(&ref_tensor, clean_ref_text, x_vector_only)
+                .map_err(|e| {
+                    format!(
+                        "Failed rebuilding cloned voice {voice_id} for {}: {e}",
+                        variant.display_name()
+                    )
+                })?;
+            let _ = save_voice_prompt(
+                &prompt,
+                &variant_prompt_path,
+                prompt.x_vector_only_mode,
+                prompt.ref_text.as_deref(),
+            );
+            prompt
+        };
+        self.prompt_cache
+            .insert(voice_id.to_string(), loaded_prompt.clone());
+        Ok(loaded_prompt)
+    }
+
+    /// Synthesizes text into 24 kHz mono PCM, sub-chunking oversized inputs so Qwen3-TTS never
+    /// truncates against its token cap.
+    fn synthesize_text(
+        &mut self,
+        paths: &AppPaths,
+        language: AppLanguage,
+        text: &str,
+        voice_id: &str,
+        voice_meta: Option<&ClonedVoiceMeta>,
+    ) -> Result<Vec<f32>, String> {
+        let chunks = chunk_text_for_qwen(text);
+        if chunks.is_empty() {
+            return Ok(Vec::new());
+        }
+        let prompt = self.resolve_prompt(paths, voice_id, voice_meta)?;
+
+        let mut chunk_pcms = Vec::with_capacity(chunks.len());
+        for chunk in &chunks {
+            let est_tokens = chunk.chars().count().saturating_mul(6).clamp(160, 1024);
+            let opts = VoiceCloneOptions {
+                max_new_tokens: Some(est_tokens),
+                ..Default::default()
+            };
+
+            let generate_started = Instant::now();
+            let result = self
+                .model
+                .generate_voice_clone_from_text(chunk, &prompt, language.qwen_language(), Some(opts))
+                .map_err(|e| format!("Qwen3-TTS synthesis failed: {e}"))?;
+            let generate_ms = generate_started.elapsed().as_secs_f64() * 1000.0;
+
+            let copy_started = Instant::now();
+            let samples = result
+                .audio
+                .flatten_all()
+                .and_then(|t| t.to_dtype(DType::F32))
+                .and_then(|t| t.to_vec1::<f32>())
+                .map_err(|e| format!("Failed reading Qwen3-TTS audio output: {e}"))?;
+            let copy_ms = copy_started.elapsed().as_secs_f64() * 1000.0;
+
+            let resampled = if result.sample_rate != QWEN_SAMPLE_RATE as usize && result.sample_rate > 0
+            {
+                resample_linear(&samples, result.sample_rate as u32, QWEN_SAMPLE_RATE)
+            } else {
+                samples
+            };
+            tracing::debug!(
+                chars = chunk.chars().count(),
+                generate_ms,
+                copy_ms,
+                output_samples = resampled.len(),
+                "Qwen3-TTS cloned voice chunk timing"
+            );
+            chunk_pcms.push(resampled);
+        }
+
+        Ok(stitch_qwen_chunks(chunk_pcms, QWEN_SAMPLE_RATE))
+    }
+}
+
+/// An independent Qwen3-TTS instance owned by one export worker thread.
+///
+/// It has private weights, prompt cache and (on CUDA) its own stream, so it synthesizes
+/// concurrently with the shared engine without taking the engine lock.
+#[cfg(all(feature = "voice-cloning", not(target_os = "android")))]
+pub struct QwenExportWorker {
+    loaded: LoadedQwen,
+}
+
+#[cfg(all(feature = "voice-cloning", not(target_os = "android")))]
+impl QwenExportWorker {
+    pub fn device_label(&self) -> &str {
+        &self.loaded.device_label
+    }
+
+    pub fn synthesize(
+        &mut self,
+        paths: &AppPaths,
+        language: AppLanguage,
+        text: &str,
+        voice_id: &str,
+        voice_meta: Option<&ClonedVoiceMeta>,
+    ) -> Result<Vec<f32>, String> {
+        self.loaded
+            .synthesize_text(paths, language, text, voice_id, voice_meta)
+    }
+}
+
 /// Thread-safe lazy wrapper around the Qwen3-TTS Base voice-cloning model.
 #[cfg(all(feature = "voice-cloning", not(target_os = "android")))]
 pub struct QwenCloneEngine {
@@ -130,6 +457,7 @@ pub struct QwenCloneEngine {
     loaded: AtomicBool,
     loaded_variant: RwLock<Option<QwenModelVariant>>,
     active_device_label: RwLock<Option<String>>,
+    active_accel: RwLock<Option<QwenAccel>>,
     pending_evictions: Mutex<HashSet<String>>,
 }
 
@@ -141,6 +469,7 @@ impl QwenCloneEngine {
             loaded: AtomicBool::new(false),
             loaded_variant: RwLock::new(None),
             active_device_label: RwLock::new(None),
+            active_accel: RwLock::new(None),
             pending_evictions: Mutex::new(HashSet::new()),
         }
     }
@@ -204,7 +533,11 @@ impl QwenCloneEngine {
         (Device::Cpu, DType::F32, cpu_device_label().to_string())
     }
 
-    fn mark_loaded(&self, variant: QwenModelVariant, label: &str) {
+    fn mark_loaded(&self, variant: QwenModelVariant, label: &str, accel: QwenAccel) {
+        *self
+            .active_accel
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = Some(accel);
         *self
             .loaded_variant
             .write()
@@ -226,6 +559,10 @@ impl QwenCloneEngine {
             .active_device_label
             .write()
             .unwrap_or_else(|e| e.into_inner()) = None;
+        *self
+            .active_accel
+            .write()
+            .unwrap_or_else(|e| e.into_inner()) = None;
     }
 
     fn drain_evictions(&self, loaded: &mut LoadedQwen) {
@@ -239,61 +576,29 @@ impl QwenCloneEngine {
     }
 
     fn load_unlocked(paths: &AppPaths, variant: QwenModelVariant) -> Result<LoadedQwen, String> {
-        if !paths.qwen_model_ready_for(variant) {
-            return Err(format!(
-                "{} model files are not downloaded yet. Download them in Voice Cloning.",
-                variant.display_name()
-            ));
-        }
-
         let (device, dtype, device_label) = Self::select_device_and_dtype();
-        let loader = ModelLoader::from_local_dir(paths.qwen_model_dir(variant))
-            .map_err(|e| format!("Failed opening {} model directory: {e}", variant.display_name()))?;
-        let cfg = LoaderConfig {
-            dtype,
-            load_tokenizer: true,
-            load_text_tokenizer: true,
-            load_generate_config: true,
-            use_flash_attn: false,
-        };
-        let (model, device, dtype, device_label) = match loader.load_tts_model(&device, &cfg) {
-            Ok(m) => (m, device, dtype, device_label),
-            Err(gpu_err) if !matches!(device, Device::Cpu) => {
+        if matches!(device, Device::Cpu) {
+            return LoadedQwen::load_on_device(paths, variant, device, dtype, device_label);
+        }
+        LoadedQwen::load_on_device(paths, variant, device, dtype, device_label.clone()).or_else(
+            |gpu_err| {
+                if !paths.qwen_model_ready_for(variant) {
+                    return Err(gpu_err);
+                }
                 tracing::warn!(
                     error = %gpu_err,
                     device = %device_label,
                     "Failed loading Qwen3-TTS on GPU; retrying on CPU F32"
                 );
-                let cpu_cfg = LoaderConfig {
-                    dtype: DType::F32,
-                    ..cfg
-                };
-                let cpu_model = loader.load_tts_model(&Device::Cpu, &cpu_cfg).map_err(|e| {
-                    format!("Failed loading {} model: {e}", variant.display_name())
-                })?;
-                (
-                    cpu_model,
+                LoadedQwen::load_on_device(
+                    paths,
+                    variant,
                     Device::Cpu,
                     DType::F32,
                     cpu_device_label().to_string(),
                 )
-            }
-            Err(err) => {
-                return Err(format!(
-                    "Failed loading {} model: {err}",
-                    variant.display_name()
-                ));
-            }
-        };
-
-        Ok(LoadedQwen {
-            variant,
-            model,
-            device,
-            dtype,
-            device_label,
-            prompt_cache: HashMap::new(),
-        })
+            },
+        )
     }
 
     fn ensure_loaded_locked<'a>(
@@ -309,7 +614,7 @@ impl QwenCloneEngine {
         }
         if guard.is_none() {
             let loaded = Self::load_unlocked(paths, variant)?;
-            self.mark_loaded(variant, &loaded.device_label);
+            self.mark_loaded(variant, &loaded.device_label, QwenAccel::of(&loaded.device));
             *guard = Some(loaded);
         }
         let loaded = guard.as_mut().ok_or("Qwen3-TTS engine is not loaded")?;
@@ -428,104 +733,71 @@ impl QwenCloneEngine {
         voice_id: &str,
         voice_meta: Option<&ClonedVoiceMeta>,
     ) -> Result<Vec<f32>, String> {
-        let chunks = chunk_text_for_qwen(text);
-        if chunks.is_empty() {
+        if chunk_text_for_qwen(text).is_empty() {
             return Ok(Vec::new());
         }
-
         let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         let loaded = self.ensure_loaded_locked(&mut guard, paths, variant)?;
+        loaded.synthesize_text(paths, language, text, voice_id, voice_meta)
+    }
 
-        let prompt = if let Some(cached) = loaded.prompt_cache.get(voice_id) {
-            cached.clone()
-        } else {
-            let variant_prompt_path = paths.cloned_voice_prompt_path_for(voice_id, variant)?;
-            let legacy_prompt_path = (variant == QwenModelVariant::Quality1_7B)
-                .then(|| paths.cloned_voice_prompt_path(voice_id).ok())
+    /// Loads `variant` (if needed) and returns how many Qwen3-TTS instances an export of
+    /// `speakable_sentences` sentences should use, including this shared engine.
+    ///
+    /// Honours [`QWEN_EXPORT_WORKERS_ENV`] and, on CUDA, only plans extra instances that fit
+    /// in the currently free VRAM.
+    pub fn plan_export_workers(
+        &self,
+        paths: &AppPaths,
+        variant: QwenModelVariant,
+        speakable_sentences: usize,
+    ) -> Result<usize, String> {
+        let override_workers =
+            parse_export_workers_override(std::env::var(QWEN_EXPORT_WORKERS_ENV).ok().as_deref());
+        let (accel, free_vram) = {
+            let mut guard = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+            let loaded = self.ensure_loaded_locked(&mut guard, paths, variant)?;
+            let accel = QwenAccel::of(&loaded.device);
+            let free = (accel == QwenAccel::Cuda)
+                .then(|| free_device_memory(&loaded.device))
                 .flatten();
-
-            let loaded_prompt = if variant_prompt_path.is_file() {
-                load_voice_prompt(&variant_prompt_path, &loaded.device, loaded.dtype)
-                    .map_err(|e| format!("Failed loading cloned voice {voice_id}: {e}"))?
-            } else if let Some(ref legacy) = legacy_prompt_path
-                && legacy.is_file()
-            {
-                load_voice_prompt(legacy, &loaded.device, loaded.dtype)
-                    .map_err(|e| format!("Failed loading legacy cloned voice {voice_id}: {e}"))?
-            } else {
-                let ref_wav_path = paths.cloned_voice_ref_wav_path(voice_id)?;
-                if !ref_wav_path.is_file() {
-                    return Err(format!("Cloned voice files are missing for {voice_id}"));
-                }
-                let audio = load_audio(
-                    AudioInput::FilePath(ref_wav_path.to_string_lossy().into_owned()),
-                    Some(QWEN_SAMPLE_RATE),
-                )
-                .map_err(|e| format!("Failed reading cloned reference audio for {voice_id}: {e}"))?;
-                let sample_len = audio.samples.len();
-                let ref_tensor =
-                    Tensor::from_vec(audio.samples, (sample_len,), &loaded.device)
-                        .map_err(|e| format!("Failed preparing reference tensor for {voice_id}: {e}"))?;
-                let clean_ref_text = voice_meta
-                    .filter(|m| m.icl_mode)
-                    .and_then(|m| m.ref_text.as_deref())
-                    .map(str::trim)
-                    .filter(|s| !s.is_empty())
-                    .map(ToString::to_string);
-                let x_vector_only = clean_ref_text.is_none();
-                let prompt = loaded
-                    .model
-                    .create_voice_clone_prompt_from_audio(&ref_tensor, clean_ref_text, x_vector_only)
-                    .map_err(|e| {
-                        format!(
-                            "Failed rebuilding cloned voice {voice_id} for {}: {e}",
-                            variant.display_name()
-                        )
-                    })?;
-                let _ = save_voice_prompt(
-                    &prompt,
-                    &variant_prompt_path,
-                    prompt.x_vector_only_mode,
-                    prompt.ref_text.as_deref(),
-                );
-                prompt
-            };
-            loaded
-                .prompt_cache
-                .insert(voice_id.to_string(), loaded_prompt.clone());
-            loaded_prompt
+            (accel, free)
         };
+        let per_instance = qwen_instance_bytes(paths, variant);
+        let workers = plan_export_worker_count(
+            accel,
+            free_vram,
+            per_instance,
+            override_workers,
+            speakable_sentences,
+        );
+        tracing::info!(
+            ?accel,
+            free_vram_mib = free_vram.map(|b| b / (1024 * 1024)),
+            per_instance_mib = per_instance / (1024 * 1024),
+            ?override_workers,
+            speakable_sentences,
+            workers,
+            "Planned Qwen3-TTS export workers"
+        );
+        Ok(workers)
+    }
 
-        let mut chunk_pcms = Vec::with_capacity(chunks.len());
-        for chunk in &chunks {
-            let est_tokens = chunk.chars().count().saturating_mul(6).clamp(160, 1024);
-            let opts = VoiceCloneOptions {
-                max_new_tokens: Some(est_tokens),
-                ..Default::default()
-            };
-
-            let result = loaded
-                .model
-                .generate_voice_clone_from_text(chunk, &prompt, language.qwen_language(), Some(opts))
-                .map_err(|e| format!("Qwen3-TTS synthesis failed: {e}"))?;
-
-            let samples = result
-                .audio
-                .flatten_all()
-                .and_then(|t| t.to_dtype(DType::F32))
-                .and_then(|t| t.to_vec1::<f32>())
-                .map_err(|e| format!("Failed reading Qwen3-TTS audio output: {e}"))?;
-
-            let resampled = if result.sample_rate != QWEN_SAMPLE_RATE as usize && result.sample_rate > 0
-            {
-                resample_linear(&samples, result.sample_rate as u32, QWEN_SAMPLE_RATE)
-            } else {
-                samples
-            };
-            chunk_pcms.push(resampled);
-        }
-
-        Ok(stitch_qwen_chunks(chunk_pcms, QWEN_SAMPLE_RATE))
+    /// Loads an independent instance of `variant` on the same backend as the shared engine.
+    /// Unlike the shared engine there is no CPU fallback: a failed extra instance is skipped.
+    pub fn spawn_export_worker(
+        &self,
+        paths: &AppPaths,
+        variant: QwenModelVariant,
+    ) -> Result<QwenExportWorker, String> {
+        let accel = (*self
+            .active_accel
+            .read()
+            .unwrap_or_else(|e| e.into_inner()))
+        .unwrap_or(QwenAccel::Cpu);
+        let (device, dtype, label) = new_export_worker_device(accel)?;
+        let loaded = LoadedQwen::load_on_device(paths, variant, device, dtype, label)?;
+        Ok(QwenExportWorker { loaded })
     }
 
     pub fn evict_cached_voice(&self, voice_id: &str) {
@@ -651,6 +923,48 @@ impl QwenCloneEngine {
     }
 
     pub fn evict_cached_voice(&self, _voice_id: &str) {}
+
+    pub fn plan_export_workers(
+        &self,
+        _paths: &AppPaths,
+        _variant: QwenModelVariant,
+        _speakable_sentences: usize,
+    ) -> Result<usize, String> {
+        Err("Voice cloning is disabled on this platform".to_string())
+    }
+
+    pub fn spawn_export_worker(
+        &self,
+        _paths: &AppPaths,
+        _variant: QwenModelVariant,
+    ) -> Result<QwenExportWorker, String> {
+        Err("Voice cloning is disabled on this platform".to_string())
+    }
+}
+
+/// Stub export worker when `voice-cloning` is disabled; it can never be constructed.
+#[cfg(not(all(feature = "voice-cloning", not(target_os = "android"))))]
+pub struct QwenExportWorker {
+    _never: std::convert::Infallible,
+}
+
+#[cfg(not(all(feature = "voice-cloning", not(target_os = "android"))))]
+#[allow(dead_code)]
+impl QwenExportWorker {
+    pub fn device_label(&self) -> &str {
+        match self._never {}
+    }
+
+    pub fn synthesize(
+        &mut self,
+        _paths: &AppPaths,
+        _language: AppLanguage,
+        _text: &str,
+        _voice_id: &str,
+        _voice_meta: Option<&ClonedVoiceMeta>,
+    ) -> Result<Vec<f32>, String> {
+        match self._never {}
+    }
 }
 
 #[cfg(not(all(feature = "voice-cloning", not(target_os = "android"))))]
@@ -868,9 +1182,153 @@ fn resample_linear(input: &[f32], from_sr: u32, to_sr: u32) -> Vec<f32> {
     out
 }
 
+/// Headless real-model fixtures for ignored tests. Set `BOOKREADER_QWEN_TEST_MODEL_DIR` to a
+/// downloaded Qwen3-TTS Base directory and `BOOKREADER_QWEN_TEST_REF_WAV` to a 3-30 s mono
+/// reference clip. The directory holds the 0.6B model unless `BOOKREADER_QWEN_TEST_VARIANT=1.7b`.
+#[cfg(all(test, feature = "voice-cloning", not(target_os = "android")))]
+pub(crate) mod test_support {
+    use super::*;
+    use std::path::PathBuf;
+
+    pub(crate) const TEST_VOICE_ID: &str = "clone_perftest";
+
+    /// The model variant held in `BOOKREADER_QWEN_TEST_MODEL_DIR`.
+    pub(crate) fn test_variant() -> QwenModelVariant {
+        match std::env::var("BOOKREADER_QWEN_TEST_VARIANT").as_deref() {
+            Ok("1.7b" | "1.7B") => QwenModelVariant::Quality1_7B,
+            _ => QwenModelVariant::Fast0_6B,
+        }
+    }
+
+    /// ICL voice metadata when `BOOKREADER_QWEN_TEST_REF_TEXT` holds the clip's transcript,
+    /// otherwise `None` (X-Vector cloning).
+    pub(crate) fn test_voice_meta() -> Option<ClonedVoiceMeta> {
+        let ref_text = std::env::var("BOOKREADER_QWEN_TEST_REF_TEXT").ok()?;
+        Some(ClonedVoiceMeta {
+            voice_id: TEST_VOICE_ID.to_string(),
+            name: "Perf test".to_string(),
+            description: String::new(),
+            ref_text: Some(ref_text),
+            icl_mode: true,
+            duration_sec: 0.0,
+            created_at: 0,
+        })
+    }
+
+    /// Builds throwaway `AppPaths` whose `test_variant()` model dir links to the real model and
+    /// whose cloned voice `TEST_VOICE_ID` uses the reference clip. Returns `None` when unconfigured.
+    pub(crate) fn real_model_paths(tag: &str) -> Option<(AppPaths, PathBuf)> {
+        let model_dir = PathBuf::from(std::env::var_os("BOOKREADER_QWEN_TEST_MODEL_DIR")?);
+        let ref_wav = PathBuf::from(std::env::var_os("BOOKREADER_QWEN_TEST_REF_WAV")?);
+        let root = std::env::temp_dir().join(format!(
+            "bookreader-qwen-{tag}-{}",
+            uuid::Uuid::new_v4().simple()
+        ));
+        let paths = AppPaths::from_roots(root.join("appdata"), root.join("data")).ok()?;
+        let target = paths.qwen_model_dir(test_variant()).to_path_buf();
+        for entry in std::fs::read_dir(&model_dir).ok()? {
+            let entry = entry.ok()?;
+            link_or_copy(&entry.path(), &target.join(entry.file_name()))?;
+        }
+        std::fs::copy(&ref_wav, paths.cloned_voice_ref_wav_path(TEST_VOICE_ID).ok()?).ok()?;
+        Some((paths, root))
+    }
+
+    fn link_or_copy(src: &Path, dst: &Path) -> Option<()> {
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(src, dst).ok()
+        }
+        #[cfg(not(unix))]
+        {
+            if src.is_dir() {
+                std::fs::create_dir_all(dst).ok()?;
+                for entry in std::fs::read_dir(src).ok()? {
+                    let entry = entry.ok()?;
+                    link_or_copy(&entry.path(), &dst.join(entry.file_name()))?;
+                }
+                Some(())
+            } else {
+                std::fs::copy(src, dst).ok().map(|_| ())
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn export_worker_plan_respects_backend_vram_and_sentence_count() {
+        const GIB: u64 = 1024 * 1024 * 1024;
+        let per = 3 * GIB;
+        // Every backend defaults to one instance, even with plenty of free VRAM.
+        assert_eq!(plan_export_worker_count(QwenAccel::Cuda, Some(64 * GIB), per, None, 100), 1);
+        // An override is limited by what fits after the reserve.
+        assert_eq!(plan_export_worker_count(QwenAccel::Cuda, Some(16 * GIB), per, Some(3), 100), 3);
+        assert_eq!(plan_export_worker_count(QwenAccel::Cuda, Some(5 * GIB), per, Some(3), 100), 2);
+        assert_eq!(plan_export_worker_count(QwenAccel::Cuda, Some(4 * GIB), per, Some(3), 100), 1);
+        // Unknown free VRAM never risks an extra CUDA instance, even when overridden.
+        assert_eq!(plan_export_worker_count(QwenAccel::Cuda, None, per, Some(4), 100), 1);
+        // Override raises CUDA up to the hard cap, still VRAM gated.
+        assert_eq!(plan_export_worker_count(QwenAccel::Cuda, Some(64 * GIB), per, Some(9), 100), 4);
+        assert_eq!(plan_export_worker_count(QwenAccel::Cuda, Some(8 * GIB), per, Some(4), 100), 3);
+        // Short exports do not pay for extra model loads.
+        assert_eq!(plan_export_worker_count(QwenAccel::Cuda, Some(64 * GIB), per, Some(4), 7), 1);
+        assert_eq!(plan_export_worker_count(QwenAccel::Cuda, Some(64 * GIB), per, Some(4), 8), 2);
+        // CPU/Metal are not VRAM gated, so an explicit override is honoured.
+        assert_eq!(plan_export_worker_count(QwenAccel::Cpu, None, per, None, 100), 1);
+        assert_eq!(plan_export_worker_count(QwenAccel::Metal, None, per, None, 100), 1);
+        assert_eq!(plan_export_worker_count(QwenAccel::Cpu, None, per, Some(2), 100), 2);
+    }
+
+    #[test]
+    fn export_worker_override_parsing() {
+        assert_eq!(parse_export_workers_override(None), None);
+        assert_eq!(parse_export_workers_override(Some("")), None);
+        assert_eq!(parse_export_workers_override(Some("0")), None);
+        assert_eq!(parse_export_workers_override(Some("abc")), None);
+        assert_eq!(parse_export_workers_override(Some(" 2 ")), Some(2));
+        assert_eq!(parse_export_workers_override(Some("12")), Some(QWEN_EXPORT_MAX_WORKERS));
+    }
+
+    #[cfg(all(feature = "voice-cloning", not(target_os = "android")))]
+    #[test]
+    #[ignore = "needs BOOKREADER_QWEN_TEST_MODEL_DIR and BOOKREADER_QWEN_TEST_REF_WAV"]
+    fn export_worker_matches_shared_engine_output() {
+        use test_support::{TEST_VOICE_ID, real_model_paths, test_variant, test_voice_meta};
+        let Some((paths, root)) = real_model_paths("worker-identity") else {
+            panic!("set BOOKREADER_QWEN_TEST_MODEL_DIR and BOOKREADER_QWEN_TEST_REF_WAV");
+        };
+        let variant = test_variant();
+        let engine = QwenCloneEngine::new();
+        let text = "The quick brown fox jumps over the lazy dog.";
+        let meta = test_voice_meta();
+
+        qwen_tts::nn::mt_rng::set_seed(1234);
+        let primary = engine
+            .synthesize(&paths, variant, AppLanguage::En, text, TEST_VOICE_ID, meta.as_ref())
+            .unwrap();
+        assert!(engine.plan_export_workers(&paths, variant, 100).unwrap() >= 1);
+
+        // The worker loads the prompt the primary saved, on its own device instance.
+        let mut worker = engine.spawn_export_worker(&paths, variant).unwrap();
+        qwen_tts::nn::mt_rng::set_seed(1234);
+        let from_worker = worker
+            .synthesize(&paths, AppLanguage::En, text, TEST_VOICE_ID, meta.as_ref())
+            .unwrap();
+        let _ = std::fs::remove_dir_all(root);
+
+        assert!(!primary.is_empty());
+        assert_eq!(primary.len(), from_worker.len());
+        let max_diff = primary
+            .iter()
+            .zip(&from_worker)
+            .map(|(a, b)| (a - b).abs())
+            .fold(0.0f32, f32::max);
+        assert!(max_diff < 1e-4, "max sample difference {max_diff}");
+    }
 
     fn sine_wave(secs: f32, sr: u32, amp: f32, dc: f32) -> Vec<f32> {
         let n = (secs * sr as f32) as usize;
