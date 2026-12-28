@@ -8,7 +8,7 @@ sampling behaviour are unchanged.
 | Folder        | Upstream crate        | Files changed                                                                                                                                     |
 | ------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `qwen_tts`    | `qwen_tts` 0.1.1      | `src/nn/sampling.rs`, `src/nn/rope/mod.rs`, `src/nn/talker.rs`, `src/nn/kv_cache.rs`, `src/nn/generation.rs`, `src/nn/code_predictor.rs`         |
-| `candle-core` | `candle-core` 0.9.2   | `src/cuda_backend/device.rs`                                                                                                                      |
+| `candle-core` | `candle-core` 0.9.2   | `src/cuda_backend/device.rs`, `src/cpu/erf.rs`                                                                                                    |
 
 Every other file is the unmodified published source. Changed code is marked with a
 `BookReader patch` comment.
@@ -38,6 +38,10 @@ Every other file is the unmodified published source. Changed code is marked with
 5. **Cached CUDA kernel handles** (`candle-core/src/cuda_backend/device.rs`).
    `get_or_load_func` keeps each loaded `CudaFunction` and returns it from a read-locked map.
    Upstream looked up the function in the driver on every kernel launch.
+6. **Non-deprecated infinity constants** (`candle-core/src/cpu/erf.rs`). The `use std::f64;`
+   import made `f64::INFINITY` / `f64::NEG_INFINITY` resolve to the deprecated free constants
+   in the `std::f64` module. Removing the import makes them resolve to the associated
+   constants on `f64`. Behaviour is unchanged.
 
 ## Measured effect
 

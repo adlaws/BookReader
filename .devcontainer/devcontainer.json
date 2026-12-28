@@ -20,8 +20,6 @@
   },
   "remoteUser": "vscode",
   "shutdownAction": "none",
-  "workspaceMount": "source=${localEnv:HOME}/workspace,target=/home/vscode/workspace,type=bind",
-  "workspaceFolder": "/home/vscode/workspace/${localWorkspaceFolderBasename}",
   "postCreateCommand": "npm ci && cargo fetch --locked --manifest-path src-tauri/Cargo.toml",
   "forwardPorts": [
     1420

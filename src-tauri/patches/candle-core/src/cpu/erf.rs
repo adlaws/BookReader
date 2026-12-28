@@ -29,7 +29,9 @@ mod evaluate {
         sum
     }
 }
-use std::f64;
+// BookReader patch: no `use std::f64;` here, so `f64::INFINITY` /
+// `f64::NEG_INFINITY` resolve to the associated constants instead of the
+// deprecated free constants in the `std::f64` module.
 
 /// `erf` calculates the error function at `x`.
 pub fn erf_f64(x: f64) -> f64 {
